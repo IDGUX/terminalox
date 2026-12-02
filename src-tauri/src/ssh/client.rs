@@ -166,6 +166,30 @@ impl client::Handler for KnownHostsVerify {
         // Rejecting here aborts before any credentials are sent.
         Ok(false)
     }
+
+    /// The default impl swallows an SSH_MSG_DISCONNECT (returns `Ok`), so the
+    /// server's reason would be lost. Turn it into an error: it then becomes the
+    /// result of awaiting the `Handle`, which `rejected_or_closed` reports.
+    async fn disconnected(
+        &mut self,
+        reason: client::DisconnectReason<Self::Error>,
+    ) -> Result<(), Self::Error> {
+        match reason {
+            client::DisconnectReason::ReceivedDisconnect(info) => {
+                tracing::debug!("server {}:{} disconnected: {info:?}", self.host, self.port);
+                let text = if info.message.trim().is_empty() {
+                    format!("{:?}", info.reason_code)
+                } else {
+                    format!("{:?}: {}", info.reason_code, info.message.trim())
+                };
+                Err(russh::Error::IO(std::io::Error::other(text)))
+            }
+            client::DisconnectReason::Error(e) => {
+                tracing::debug!("connection to {}:{} lost: {e}", self.host, self.port);
+                Err(e)
+            }
+        }
+    }
 }
 
 fn ssh_config() -> Arc<Config> {
@@ -319,9 +343,41 @@ pub async fn auth_password(
 ) -> AppResult<()> {
     let res = session.authenticate_password(user, password).await?;
     if !res.success() {
-        return Err(AppError::AuthFailed);
+        return Err(rejected_or_closed(session, &res).await);
     }
     Ok(())
+}
+
+/// russh 0.65 reports a connection that died mid-login as a plain
+/// `AuthResult::Failure` with no methods left (`wait_recv_reply` gets `None`).
+/// Tell that apart from a real rejection and surface why the session ended.
+async fn rejected_or_closed(
+    session: &mut Handle<KnownHostsVerify>,
+    res: &russh::client::AuthResult,
+) -> AppError {
+    let russh::client::AuthResult::Failure {
+        remaining_methods,
+        partial_success: false,
+    } = res
+    else {
+        return AppError::AuthFailed;
+    };
+    if !remaining_methods.is_empty() {
+        return AppError::AuthFailed;
+    }
+    // A live session would never finish here; a dead one resolves at once.
+    let detail = match tokio::time::timeout(Duration::from_millis(1500), &mut *session).await {
+        Err(_) if !session.is_closed() => return AppError::AuthFailed,
+        Err(_) | Ok(Ok(())) => "connection closed without a reason".to_string(),
+        Ok(Err(e)) => e.to_string(),
+    };
+    tracing::warn!("SSH session ended during authentication: {detail}");
+    msg!(
+        "auth_conn_closed",
+        "The server closed the connection during login: {detail}",
+        detail = detail
+    )
+    .into()
 }
 
 pub async fn auth_key(
@@ -337,7 +393,7 @@ pub async fn auth_key(
         )
         .await?;
     if !res.success() {
-        return Err(AppError::AuthFailed);
+        return Err(rejected_or_closed(session, &res).await);
     }
     Ok(())
 }
@@ -409,7 +465,12 @@ where
             .await
         {
             Ok(r) if r.success() => return Ok(()),
-            Ok(_) => continue,
+            Ok(r) => {
+                if session.is_closed() {
+                    return Err(rejected_or_closed(session, &r).await);
+                }
+                continue;
+            }
             Err(e) => tracing::debug!("agent signing failed: {e}"),
         }
     }
