@@ -393,9 +393,36 @@ pub async fn auth_key(
         )
         .await?;
     if !res.success() {
+        if let Some(e) = pubkey_disabled(&res) {
+            return Err(e);
+        }
         return Err(rejected_or_closed(session, &res).await);
     }
     Ok(())
+}
+
+/// The server answered a key attempt without offering `publickey` at all:
+/// key login is switched off in its sshd config (`PubkeyAuthentication no`),
+/// so no key can ever work there. Say that instead of a generic failure.
+fn pubkey_disabled(res: &russh::client::AuthResult) -> Option<AppError> {
+    let russh::client::AuthResult::Failure {
+        remaining_methods, ..
+    } = res
+    else {
+        return None;
+    };
+    if remaining_methods.is_empty() || remaining_methods.contains(&russh::MethodKind::PublicKey) {
+        return None;
+    }
+    let allowed: Vec<&'static str> = remaining_methods.iter().map(<&'static str>::from).collect();
+    Some(
+        msg!(
+            "auth_pubkey_disabled",
+            "The server does not allow key login (PubkeyAuthentication is off in its sshd config). Allowed: {methods}",
+            methods = allowed.join(", ")
+        )
+        .into(),
+    )
 }
 
 /// Tries every identity of the running ssh-agent.
@@ -466,6 +493,9 @@ where
         {
             Ok(r) if r.success() => return Ok(()),
             Ok(r) => {
+                if let Some(e) = pubkey_disabled(&r) {
+                    return Err(e);
+                }
                 if session.is_closed() {
                     return Err(rejected_or_closed(session, &r).await);
                 }

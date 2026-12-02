@@ -43,9 +43,16 @@ export { errorText };
  *  - unbekannter/geänderter Host-Key → Fingerprint bestätigen (der Server lehnt
  *    vor jeder Authentifizierung ab, die Wiederholung ist also unkritisch),
  *  - fehlendes/falsches Passwort oder Key-Passphrase → Eingabe-Dialog. */
-export async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+export async function invoke<T>(
+  cmd: string,
+  args?: Record<string, unknown> | (() => Record<string, unknown>),
+): Promise<T> {
+  // Args with Tauri channels must be rebuilt per attempt: when a failed attempt
+  // drops its channel, Tauri sends "end" and the JS side unregisters the
+  // callback, so a retry with the same Channel would deliver into the void.
+  const attemptArgs = typeof args === "function" ? args() : args;
   try {
-    return await rawInvoke<T>(cmd, args);
+    return await rawInvoke<T>(cmd, attemptArgs);
   } catch (e) {
     const hk = hostKeyError(e);
     if (hk) {
@@ -106,17 +113,14 @@ export const api = {
     onData: (bytes: Uint8Array) => void,
     onClosed: (ev: SessionClosedEvent) => void,
   ) => {
-    const data = new Channel<ArrayBuffer>();
-    data.onmessage = (buf) => onData(new Uint8Array(buf));
-    const closed = new Channel<SessionClosedEvent>();
-    closed.onmessage = onClosed;
-    return invoke<Uuid>("open_session", {
-      serverId,
-      password: null,
-      cols,
-      rows,
-      onData: data,
-      onClosed: closed,
+    // Fresh channels per attempt (see `invoke`): the first attempt often fails
+    // with a password or host-key prompt, which would kill reused channels.
+    return invoke<Uuid>("open_session", () => {
+      const data = new Channel<ArrayBuffer>();
+      data.onmessage = (buf) => onData(new Uint8Array(buf));
+      const closed = new Channel<SessionClosedEvent>();
+      closed.onmessage = onClosed;
+      return { serverId, password: null, cols, rows, onData: data, onClosed: closed };
     });
   },
   writeSession: (sessionId: Uuid, dataB64: string) =>

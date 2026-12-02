@@ -75,7 +75,11 @@
     statusDetail = "";
 
     if (!term) return;
-    term.clear();
+    term.reset();
+    // Nothing comes from the server before login (which may wait for the
+    // password dialog), so say what is happening instead of a blank screen.
+    const target = `${server.user}@${server.host}${server.port !== 22 ? `:${server.port}` : ""}`;
+    term.write(`\x1b[2m${t("term.connectingTo", { target })}\x1b[0m\r\n`);
     const gen = ++generation;
 
     let sid: string;
@@ -92,6 +96,7 @@
       if (gen !== generation) return;
       status = "error";
       statusDetail = String(e);
+      term?.write(`\x1b[31m${t("term.error", { detail: String(e) })}\x1b[0m\r\n`);
       return;
     }
     if (gen !== generation) {
