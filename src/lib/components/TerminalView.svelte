@@ -75,7 +75,11 @@
     statusDetail = "";
 
     if (!term) return;
-    term.clear();
+    term.reset();
+    // Nothing comes from the server before login (which may wait for the
+    // password dialog), so say what is happening instead of a blank screen.
+    const target = `${server.user}@${server.host}${server.port !== 22 ? `:${server.port}` : ""}`;
+    term.write(`\x1b[2m${t("term.connectingTo", { target })}\x1b[0m\r\n`);
     const gen = ++generation;
 
     let sid: string;
@@ -92,6 +96,7 @@
       if (gen !== generation) return;
       status = "error";
       statusDetail = String(e);
+      term?.write(`\x1b[31m${t("term.error", { detail: String(e) })}\x1b[0m\r\n`);
       return;
     }
     if (gen !== generation) {
@@ -114,6 +119,28 @@
       if (!sessionId) return;
       api.resizeSession(sessionId, cols, rows).catch(() => {});
     });
+
+    // While connecting (incl. password prompt) the layout may have changed and
+    // those resizes were not forwarded yet: re-measure, repaint, and tell the
+    // PTY the real size so the remote shell draws into the visible area.
+    await nextFrame();
+    if (gen !== generation || !term) return;
+    refit();
+    api.resizeSession(sid, term.cols, term.rows).catch(() => {});
+    term.focus();
+  }
+
+  function nextFrame(): Promise<void> {
+    return new Promise((r) => requestAnimationFrame(() => r()));
+  }
+
+  /** Fit to the container and repaint. Skipped while the host is not laid out
+   *  (0×0), otherwise xterm would shrink to a minimal grid. */
+  function refit() {
+    if (!term || !fit || !host) return;
+    if (host.clientWidth === 0 || host.clientHeight === 0) return;
+    fit.fit();
+    term.refresh(0, term.rows - 1);
   }
 
   async function reconnect() {
@@ -128,7 +155,7 @@
   }
 
   function resize() {
-    fit?.fit();
+    refit();
   }
 
   /** Links öffnen im System-Browser, nie im App-Fenster. */
@@ -160,9 +187,15 @@
       return false;
     });
     term.open(host);
-    fit.fit();
+    // Cell size is measured from the font: wait for it and for layout, or the
+    // first fit (and the PTY size sent with openSession) is wrong.
+    try {
+      await document.fonts?.ready;
+    } catch {}
+    await nextFrame();
+    refit();
     window.addEventListener("resize", resize);
-    resizeObserver = new ResizeObserver(() => fit?.fit());
+    resizeObserver = new ResizeObserver(() => refit());
     resizeObserver.observe(host);
 
     await start();

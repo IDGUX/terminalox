@@ -1,20 +1,57 @@
 <script lang="ts">
   import { api } from "$lib/api";
   import { app } from "$lib/stores/app.svelte";
-  import { errorText, t, tm } from "$lib/i18n/index.svelte";
+  import { errorText, isMsg, t, tm } from "$lib/i18n/index.svelte";
   import type { DeployReport, Server } from "$lib/types";
 
   let { server, onClose }: { server: Server; onClose: () => void } = $props();
 
   let password = $state("");
-  let keyChoice = $state<"new" | string>("new");
-  let newKeyName = $state(server.name.replace(/[^a-zA-Z0-9_-]/g, "_"));
+  // Re-running the deploy (e.g. after a failed key check, to harden now) must
+  // reuse the key from the previous attempt instead of creating a new key with
+  // the same name, which fails with "key file already exists".
+  const baseKeyName = server.name.replace(/[^a-zA-Z0-9_-]/g, "_");
+  const existingKey =
+    (server.auth.mode === "key" &&
+      app.keys.find((k) => server.auth.mode === "key" && k.id === server.auth.key_id)) ||
+    app.keys.find((k) => k.name === baseKeyName || fileStem(k.private_path) === `terminalox_${baseKeyName}`);
+
+  function fileStem(path: string): string {
+    return path.split(/[\\/]/).pop() ?? "";
+  }
+  let keyChoice = $state<"new" | string>(existingKey ? existingKey.id : "new");
+  let newKeyName = $state(uniqueKeyName(baseKeyName));
+
+  function uniqueKeyName(base: string): string {
+    const taken = new Set(
+      app.keys.flatMap((k) => [k.name, fileStem(k.private_path).replace(/^terminalox_/, "")]),
+    );
+    if (!taken.has(base)) return base;
+    let i = 2;
+    while (taken.has(`${base}_${i}`)) i++;
+    return `${base}_${i}`;
+  }
   let assignToServer = $state(true);
   let sudoDiffers = $state(false);
   let sudoPassword = $state("");
   let submitting = $state(false);
   let error = $state<string | null>(null);
   let report = $state<DeployReport | null>(null);
+
+  /** A file ~/.ssh/terminalox_<name> may exist without a key entry in the app
+   *  (e.g. left over from a removed key). Never overwrite it: pick the next free name. */
+  async function generateFreshKey(name: string) {
+    for (let i = 1; i <= 20; i++) {
+      const candidate = i === 1 ? name : `${name}_${i}`;
+      try {
+        return await app.generateKey(candidate);
+      } catch (e) {
+        if (isMsg(e) && e.code === "key_exists") continue;
+        throw e;
+      }
+    }
+    return app.generateKey(name);
+  }
 
   async function submit(e: Event) {
     e.preventDefault();
@@ -24,8 +61,7 @@
     try {
       let keyId: string;
       if (keyChoice === "new") {
-        const k = await app.generateKey(newKeyName.trim());
-        keyId = k.id;
+        keyId = (await generateFreshKey(newKeyName.trim())).id;
       } else {
         keyId = keyChoice;
       }
@@ -45,9 +81,28 @@
     }
   }
 
-  function stepIcon(ok: boolean): string {
-    return ok ? "✓" : "…";
+  // The backend runs the steps in order and stops at the first one that fails,
+  // so the first unchecked step failed and everything after it never ran.
+  const steps = $derived(
+    report
+      ? [
+          { ok: report.keyDeployed, label: t("step.keyDeployed") },
+          { ok: report.keyAuthVerified, label: t("step.keyAuthVerified") },
+          { ok: report.dropinInstalled, label: t("step.dropinInstalled") },
+          { ok: report.sshdValidated, label: t("step.sshdValidated") },
+          { ok: report.sshdReloaded, label: t("step.sshdReloaded") },
+          { ok: report.passwordAuthConfirmedDisabled, label: t("step.passwordOff") },
+        ]
+      : [],
+  );
+  const firstFailed = $derived(steps.findIndex((s) => !s.ok));
+
+  function stepState(i: number): "ok" | "failed" | "skipped" {
+    if (steps[i].ok) return "ok";
+    return i === firstFailed ? "failed" : "skipped";
   }
+
+  const stepIcons = { ok: "✓", failed: "✗", skipped: "–" } as const;
 </script>
 
 <svelte:window
@@ -116,24 +171,12 @@
       </h3>
 
       <ul class="steps">
-        <li class:ok={report.keyDeployed}>
-          {stepIcon(report.keyDeployed)} {t("step.keyDeployed")}
-        </li>
-        <li class:ok={report.keyAuthVerified}>
-          {stepIcon(report.keyAuthVerified)} {t("step.keyAuthVerified")}
-        </li>
-        <li class:ok={report.dropinInstalled}>
-          {stepIcon(report.dropinInstalled)} {t("step.dropinInstalled")}
-        </li>
-        <li class:ok={report.sshdValidated}>
-          {stepIcon(report.sshdValidated)} {t("step.sshdValidated")}
-        </li>
-        <li class:ok={report.sshdReloaded}>
-          {stepIcon(report.sshdReloaded)} {t("step.sshdReloaded")}
-        </li>
-        <li class:ok={report.passwordAuthConfirmedDisabled}>
-          {stepIcon(report.passwordAuthConfirmedDisabled)} {t("step.passwordOff")}
-        </li>
+        {#each steps as step, i}
+          {@const state = stepState(i)}
+          <li class:ok={state === "ok"} class:failed={state === "failed"}>
+            {stepIcons[state]} {step.label}
+          </li>
+        {/each}
       </ul>
 
       {#if report.warnings.length > 0}
@@ -146,8 +189,10 @@
 
       {#if report.hardened}
         <p class="success">{t("deploy.successBody")}</p>
-      {:else if report.keyDeployed}
+      {:else if report.keyAuthVerified}
         <p class="warning-box">{t("deploy.partialBody")}</p>
+      {:else if report.keyDeployed}
+        <p class="warning-box">{t("deploy.verifyFailedBody")}</p>
       {/if}
 
       <div class="buttons">
@@ -207,6 +252,10 @@
   .steps li.ok {
     color: #34d399;
     background: #052e26;
+  }
+  .steps li.failed {
+    color: #f87171;
+    background: #2d1416;
   }
   .warnings { margin: 10px 0; }
   .warning { color: #fbbf24; font-size: 12px; margin: 4px 0; line-height: 1.4; }

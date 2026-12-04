@@ -67,7 +67,7 @@ export function tn(
   return t(k, { count, ...params });
 }
 
-function isMsg(v: unknown): v is Msg {
+export function isMsg(v: unknown): v is Msg {
   return !!v && typeof v === "object" && "code" in v && "text" in v;
 }
 
