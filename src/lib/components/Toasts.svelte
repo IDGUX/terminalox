@@ -64,4 +64,9 @@
     from { transform: translateX(20px); opacity: 0; }
     to   { transform: translateX(0);    opacity: 1; }
   }
+
+  /* Touch: keep clear of the key bar and the on-screen keyboard. */
+  @media (hover: none), (max-width: 700px) {
+    .toast-stack { top: calc(env(safe-area-inset-top) + 44px); bottom: auto; }
+  }
 </style>

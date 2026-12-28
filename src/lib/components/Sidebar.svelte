@@ -244,6 +244,7 @@
 
   function select(s: Server) {
     app.selectedServerId = s.id;
+    app.terminalOpen = true;
   }
 
   type AuthState = "password" | "key-unhardened" | "hardened";
@@ -612,6 +613,13 @@
     border-radius: 6px;
     cursor: pointer;
     margin-bottom: 2px;
+  }
+  @media (hover: none) {
+    .folder-actions { display: flex; }
+    .folder-actions button { width: 32px; height: 32px; font-size: 15px; }
+  }
+  @media (max-width: 700px) {
+    .sidebar { width: 100%; min-width: 0; border-right: none; }
   }
   li.server:hover { background: #232732; }
   li.server.active { background: #2d3440; }

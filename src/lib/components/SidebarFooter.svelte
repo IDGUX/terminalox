@@ -1,6 +1,7 @@
 <script lang="ts">
   import { app } from "$lib/stores/app.svelte";
   import { toast } from "$lib/stores/toast.svelte";
+  import { isIOS } from "$lib/platform";
   import { t } from "$lib/i18n/index.svelte";
 
   let {
@@ -15,6 +16,8 @@
 </script>
 
 <footer>
+  <!-- iOS: no ~/.ssh in the sandbox, and backups only travel from the desktop. -->
+  {#if !isIOS}
   <button
     class="ghost"
     onclick={async () => {
@@ -32,9 +35,12 @@
   <button class="ghost" onclick={onImportConfig} title={t("footer.importConfigTitle")}>
     {t("footer.importConfig")}
   </button>
+  {/if}
   <div class="backup-row">
-    <button class="ghost-half" onclick={onExport} title={t("footer.exportTitle")}>↑ {t("footer.export")}</button>
-    <button class="ghost-half" onclick={onImport} title={t("footer.importTitle")}>↓ {t("footer.import")}</button>
+    {#if !isIOS}
+      <button class="ghost-half" onclick={onExport} title={t("footer.exportTitle")}>↑ {t("footer.export")}</button>
+    {/if}
+    <button class="ghost-half" onclick={onImport} title={t("footer.importTitle")}>↓ {isIOS ? t("footer.importTitle") : t("footer.import")}</button>
   </div>
 </footer>
 

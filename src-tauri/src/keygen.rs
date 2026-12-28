@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use chrono::Utc;
 use rand::rngs::SysRng;
@@ -10,10 +11,25 @@ use crate::error::{AppError, AppResult};
 use crate::fsutil;
 use crate::models::KeyInfo;
 
+/// Set once at startup on mobile, where the sandbox has no writable `~/.ssh`.
+static APP_SSH_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn use_app_ssh_dir(dir: PathBuf) {
+    let _ = APP_SSH_DIR.set(dir);
+}
+
+/// The app-private replacement for `~/.ssh`; None on desktop.
+pub fn app_ssh_dir() -> Option<&'static Path> {
+    APP_SSH_DIR.get().map(PathBuf::as_path)
+}
+
 pub fn ssh_dir() -> AppResult<PathBuf> {
-    let home =
-        dirs::home_dir().ok_or_else(|| AppError::Other("home directory not found".into()))?;
-    let dir = home.join(".ssh");
+    let dir = match app_ssh_dir() {
+        Some(d) => d.to_path_buf(),
+        None => dirs::home_dir()
+            .ok_or_else(|| AppError::Other("home directory not found".into()))?
+            .join(".ssh"),
+    };
     std::fs::create_dir_all(&dir)?;
     #[cfg(unix)]
     {

@@ -545,4 +545,12 @@
   }
   .buttons button.primary { background: #2563eb; border-color: #2563eb; }
   .buttons button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  @media (max-width: 700px) {
+    .keys-view { flex-direction: column; min-height: 0; }
+    .list { width: 100%; min-width: 0; max-height: 40%; border-right: none; border-bottom: 1px solid #2a2e37; }
+    .detail { min-height: 0; padding: 14px; }
+    .detail-header { flex-wrap: wrap; gap: 10px; }
+    .grid { grid-template-columns: minmax(0, 1fr); }
+  }
 </style>

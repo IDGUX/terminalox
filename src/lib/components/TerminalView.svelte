@@ -3,13 +3,16 @@
   import { Terminal, type IDisposable } from "@xterm/xterm";
   import { FitAddon } from "@xterm/addon-fit";
   import { WebLinksAddon } from "@xterm/addon-web-links";
+  import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import "@xterm/xterm/css/xterm.css";
   import { api } from "$lib/api";
   import { isAppShortcut } from "$lib/shortcuts";
+  import { isIOS } from "$lib/platform";
+  import TerminalKeyBar from "./TerminalKeyBar.svelte";
   import { app } from "$lib/stores/app.svelte";
   import { toast } from "$lib/stores/toast.svelte";
-  import { t, tm, type MessageKey } from "$lib/i18n/index.svelte";
+  import { t, tm, tn, type MessageKey } from "$lib/i18n/index.svelte";
   import type { Server, SessionClosedEvent } from "$lib/types";
 
   let {
@@ -38,6 +41,76 @@
   let status = $state<"connecting" | "connected" | "closed" | "error">("connecting");
   let statusDetail = $state<string>("");
 
+  /** Ctrl from the key bar, applied to the next typed character. */
+  let ctrl = $state(false);
+  /** Connection was lost (no logout, no manual disconnect). */
+  let dropped = false;
+
+  function withCtrl(str: string): string {
+    if (!ctrl) return str;
+    ctrl = false;
+    if (str.length !== 1) return str;
+    const code = str.toUpperCase().charCodeAt(0);
+    return code >= 0x40 && code <= 0x5f ? String.fromCharCode(code & 0x1f) : str;
+  }
+
+  /** Text from the top of the visible area to the end of the output. Scrolling
+   *  up first therefore picks where the copy starts. */
+  function outputFromView(): string {
+    if (!term) return "";
+    const buf = term.buffer.active;
+    let y = buf.viewportY;
+    while (y > 0 && buf.getLine(y)?.isWrapped) y--;
+    const lines: string[] = [];
+    for (; y < buf.length; y++) {
+      const line = buf.getLine(y);
+      if (!line) break;
+      // A line that continues on the next row keeps its trailing spaces.
+      const text = line.translateToString(!buf.getLine(y + 1)?.isWrapped);
+      if (line.isWrapped && lines.length > 0) lines[lines.length - 1] += text;
+      else lines.push(text);
+    }
+    return lines.join("\n").trimEnd();
+  }
+
+  async function copyOutput() {
+    const text = term?.getSelection() || outputFromView();
+    if (!text) return;
+    try {
+      await writeText(text);
+      toast.success(tn("term.copied", text.split("\n").length));
+    } catch (e) {
+      toast.error(t("keys.copyFailed", { detail: String(e) }));
+    }
+  }
+
+  async function pasteClipboard() {
+    try {
+      const text = await readText();
+      ctrl = false;
+      if (text) term?.paste(text);
+    } catch {
+      // iOS reports a declined paste permission as an empty clipboard.
+      toast.error(t("term.pasteFailed"));
+    }
+  }
+
+  function sendArrow(dir: string) {
+    if (!term) return;
+    term.input(`\x1b${term.modes.applicationCursorKeysMode ? "O" : "["}${dir}`);
+  }
+
+  // iOS suspends the app in the background, which kills the connection. The
+  // drop may be reported before or shortly after the app is visible again.
+  let resumedAt = 0;
+  const resumedJustNow = () => Date.now() - resumedAt < 5000;
+
+  function onVisibility() {
+    if (!isIOS || document.visibilityState !== "visible") return;
+    if (dropped) reconnect();
+    else resumedAt = Date.now();
+  }
+
   const encoder = new TextEncoder();
 
   function encode(bytes: Uint8Array): string {
@@ -63,6 +136,12 @@
 
   function onClosed(ev: SessionClosedEvent) {
     status = "closed";
+    dropped = !!ev.error || (ev.exitCode ?? null) === null;
+    if (isIOS && dropped && document.visibilityState === "visible" && resumedJustNow()) {
+      resumedAt = 0;
+      reconnect();
+      return;
+    }
     statusDetail = ev.error
       ? t("term.error", { detail: tm(ev.error) })
       : ev.exitCode !== null && ev.exitCode !== undefined
@@ -73,6 +152,7 @@
   async function start() {
     status = "connecting";
     statusDetail = "";
+    dropped = false;
 
     if (!term) return;
     term.reset();
@@ -112,7 +192,7 @@
 
     onDataDisposable = term.onData((str) => {
       if (!sessionId) return;
-      api.writeSession(sessionId, encode(encoder.encode(str))).catch(() => {});
+      api.writeSession(sessionId, encode(encoder.encode(withCtrl(str)))).catch(() => {});
     });
 
     onResizeDisposable = term.onResize(({ cols, rows }) => {
@@ -195,6 +275,7 @@
     await nextFrame();
     refit();
     window.addEventListener("resize", resize);
+    document.addEventListener("visibilitychange", onVisibility);
     resizeObserver = new ResizeObserver(() => refit());
     resizeObserver.observe(host);
 
@@ -203,6 +284,7 @@
 
   onDestroy(() => {
     window.removeEventListener("resize", resize);
+    document.removeEventListener("visibilitychange", onVisibility);
     resizeObserver?.disconnect();
     resizeObserver = null;
     teardownSession();
@@ -261,6 +343,18 @@
   </div>
 
   <div class="term" bind:this={host}></div>
+
+  {#if isIOS}
+    <TerminalKeyBar
+      {ctrl}
+      onCtrl={() => (ctrl = !ctrl)}
+      onKey={(data) => term?.input(data)}
+      onArrow={sendArrow}
+      onCopy={copyOutput}
+      onPaste={pasteClipboard}
+      onClear={() => term?.clear()}
+    />
+  {/if}
 
 </div>
 

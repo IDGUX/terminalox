@@ -197,7 +197,7 @@ pub async fn inspect_backup(
     source_path: String,
     passphrase: Option<String>,
 ) -> AppResult<InspectReport> {
-    let bytes = std::fs::read(&source_path)?;
+    let bytes = std::fs::read(fsutil::picked_path(&source_path))?;
     let envelope: BackupEnvelope = serde_json::from_slice(&bytes).map_err(|e| {
         msg!(
             "backup_invalid_file",
@@ -254,7 +254,7 @@ pub async fn import_backup(
     opts: ImportOptions,
     state: State<'_, AppState>,
 ) -> AppResult<ImportReport> {
-    let bytes = std::fs::read(&opts.source_path)?;
+    let bytes = std::fs::read(fsutil::picked_path(&opts.source_path))?;
     let envelope: BackupEnvelope = serde_json::from_slice(&bytes).map_err(|e| {
         msg!(
             "backup_invalid_file",
@@ -282,7 +282,7 @@ pub async fn import_backup(
         .into());
     }
 
-    // Prepare writes (keys into ~/.ssh/ of *this* platform).
+    // Prepare writes (keys into the key folder of *this* platform).
     let ssh_dir = keygen::ssh_dir()?;
 
     let mut report = ImportReport {
@@ -402,9 +402,30 @@ pub async fn import_backup(
         if matches!(s.auth, AuthMode::Key { key_id } if !key_ids.contains(&key_id)) {
             s.auth = AuthMode::Password;
         }
+        // No ssh-agent on iOS/Android.
+        if cfg!(mobile) && matches!(s.auth, AuthMode::Agent) {
+            s.auth = AuthMode::Password;
+        }
     }
     store.save(&state.store_file())?;
     Ok(report)
+}
+
+/// The iOS file dialog hands over a copy in the app's temp folder. It holds
+/// private keys, so the frontend drops it once the dialog is done. Files
+/// anywhere else (the user's originals) are never touched.
+#[tauri::command]
+pub async fn discard_picked_file(source_path: String) -> AppResult<()> {
+    if !cfg!(mobile) {
+        return Ok(());
+    }
+    let Ok(path) = fsutil::picked_path(&source_path).canonicalize() else {
+        return Ok(()); // already gone
+    };
+    if path.starts_with(std::env::temp_dir().canonicalize()?) {
+        std::fs::remove_file(path)?;
+    }
+    Ok(())
 }
 
 // ---------- Helpers ----------

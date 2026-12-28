@@ -1,6 +1,9 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
+  import { api } from "$lib/api";
+  import { isIOS, pickedName } from "$lib/platform";
   import { app } from "$lib/stores/app.svelte";
   import { toast } from "$lib/stores/toast.svelte";
   import { errorText, formatDateTime, t, tm, type Msg } from "$lib/i18n/index.svelte";
@@ -94,6 +97,11 @@
     }
   }
 
+  function discardPicked() {
+    if (sourcePath) api.discardPickedFile(sourcePath).catch(() => {});
+  }
+  onDestroy(discardPicked);
+
   async function pickImportFile() {
     const sel = await openDialog({
       multiple: false,
@@ -102,6 +110,7 @@
       filters: [{ name: "JSON", extensions: ["json"] }],
     });
     if (typeof sel === "string") {
+      discardPicked();
       sourcePath = sel;
       await inspect();
     }
@@ -223,12 +232,16 @@
       <h3>{t("backup.importTitle")}</h3>
 
       {#if !result}
-        <p class="hint">{t("backup.importIntro")}</p>
+        <p class="hint">{t(isIOS ? "backup.importIntroIos" : "backup.importIntro")}</p>
 
         <label>
           {t("backup.file")}
           <div class="row">
-            <input bind:value={sourcePath} placeholder={t("backup.filePlaceholder")} />
+            {#if isIOS}
+              <input value={pickedName(sourcePath)} placeholder={t("backup.filePlaceholder")} readonly />
+            {:else}
+              <input bind:value={sourcePath} placeholder={t("backup.filePlaceholder")} />
+            {/if}
             <button type="button" onclick={pickImportFile}>{t("common.browse")}</button>
           </div>
         </label>

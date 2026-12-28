@@ -1,10 +1,9 @@
-use std::path::PathBuf;
-
 use serde::Serialize;
 use tauri::State;
 use uuid::Uuid;
 
 use crate::error::{AppError, AppResult};
+use crate::fsutil;
 use crate::keygen;
 use crate::models::{AuthMode, KeyInfo, Server};
 use crate::secrets::SecretKind;
@@ -47,7 +46,7 @@ pub async fn import_key(
     name: String,
     state: State<'_, AppState>,
 ) -> AppResult<KeyInfo> {
-    let info = keygen::import_from_file(&PathBuf::from(source_path), &name)?;
+    let info = keygen::import_from_file(&fsutil::picked_path(&source_path), &name)?;
     let mut store = state.store.write().await;
     // Prevent importing a duplicate by fingerprint.
     if let Some(fp) = &info.fingerprint {

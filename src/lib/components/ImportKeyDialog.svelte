@@ -1,5 +1,8 @@
 <script lang="ts">
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
+  import { onDestroy } from "svelte";
+  import { api } from "$lib/api";
+  import { isIOS, pickedName } from "$lib/platform";
   import { app } from "$lib/stores/app.svelte";
   import { toast } from "$lib/stores/toast.svelte";
   import { errorText, t } from "$lib/i18n/index.svelte";
@@ -10,6 +13,11 @@
   let name = $state("");
   let submitting = $state(false);
   let error = $state<string | null>(null);
+
+  function discardPicked() {
+    if (sourcePath) api.discardPickedFile(sourcePath).catch(() => {});
+  }
+  onDestroy(discardPicked);
 
   async function pickFile() {
     const home = await (async () => {
@@ -23,13 +31,14 @@
     const selected = await openDialog({
       multiple: false,
       directory: false,
-      defaultPath: home ? `${home}/.ssh` : undefined,
+      defaultPath: home && !isIOS ? `${home}/.ssh` : undefined,
       title: t("importKey.pickTitle"),
     });
     if (typeof selected === "string") {
+      discardPicked();
       sourcePath = selected;
       if (!name.trim()) {
-        const base = selected.split("/").pop() ?? "imported";
+        const base = pickedName(selected);
         name = base.replace(/\.pub$/, "").replace(/[^a-zA-Z0-9_-]/g, "_");
       }
     }
@@ -67,7 +76,11 @@
     <label>
       {t("importKey.path")}
       <div class="row">
-        <input bind:value={sourcePath} placeholder="/Users/you/.ssh/id_ed25519" required />
+        {#if isIOS}
+          <input value={pickedName(sourcePath)} readonly required />
+        {:else}
+          <input bind:value={sourcePath} placeholder="/Users/you/.ssh/id_ed25519" required />
+        {/if}
         <button type="button" onclick={pickFile}>{t("common.browse")}</button>
       </div>
     </label>

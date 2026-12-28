@@ -36,7 +36,12 @@ pub fn run() {
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir).ok();
             let store_path = data_dir.join("store.json");
-            let store = Store::load(&store_path).unwrap_or_default();
+            let mut store = Store::load(&store_path).unwrap_or_default();
+            if cfg!(mobile) {
+                let ssh_dir = data_dir.join("ssh");
+                store.rebase_key_paths(&ssh_dir);
+                keygen::use_app_ssh_dir(ssh_dir);
+            }
             app.manage(AppState::new(data_dir, store));
             Ok(())
         })
@@ -75,6 +80,7 @@ pub fn run() {
             commands::backup::export_backup,
             commands::backup::inspect_backup,
             commands::backup::import_backup,
+            commands::backup::discard_picked_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

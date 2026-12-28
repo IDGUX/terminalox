@@ -22,6 +22,16 @@ fn open_restricted(path: &Path, create_new: bool) -> std::io::Result<File> {
     opts.open(path)
 }
 
+/// Path of a file chosen in the file dialog: a plain path on desktop, a
+/// percent-encoded `file://` URL on iOS.
+pub fn picked_path(s: &str) -> PathBuf {
+    tauri::Url::parse(s)
+        .ok()
+        .filter(|u| u.scheme() == "file")
+        .and_then(|u| u.to_file_path().ok())
+        .unwrap_or_else(|| PathBuf::from(s))
+}
+
 /// Creates a new file readable only by the owner. Fails if the path exists, so
 /// an existing key is never overwritten and no symlink is followed.
 pub fn write_private_new(path: &Path, bytes: &[u8]) -> AppResult<()> {
@@ -63,6 +73,16 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("terminalox-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn picked_path_accepts_paths_and_file_urls() {
+        assert_eq!(picked_path("/a/my file.json"), Path::new("/a/my file.json"));
+        assert_eq!(
+            picked_path("file:///a/my%20file.json"),
+            Path::new("/a/my file.json")
+        );
     }
 
     #[test]

@@ -37,6 +37,18 @@ impl Store {
         fsutil::write_atomic_private(path, &bytes)
     }
 
+    /// Points all key files at `dir`, keeping their names. iOS moves the app's
+    /// container on updates, so absolute paths saved earlier go stale there.
+    pub fn rebase_key_paths(&mut self, dir: &Path) {
+        for k in &mut self.keys {
+            for p in [&mut k.private_path, &mut k.public_path] {
+                if let Some(name) = Path::new(p.as_str()).file_name() {
+                    *p = dir.join(name).to_string_lossy().to_string();
+                }
+            }
+        }
+    }
+
     pub fn find_server(&self, id: Uuid) -> Option<&Server> {
         self.servers.iter().find(|s| s.id == id)
     }
@@ -79,5 +91,30 @@ impl Store {
 
     pub fn find_key(&self, id: Uuid) -> Option<&KeyInfo> {
         self.keys.iter().find(|k| k.id == id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rebase_moves_key_files_to_new_container() {
+        let mut store: Store = serde_json::from_value(serde_json::json!({
+            "keys": [{
+                "id": Uuid::new_v4(),
+                "name": "k",
+                "algorithm": "ed25519",
+                "public_openssh": "",
+                "private_path": "/old/ssh/terminalox_k",
+                "public_path": "/old/ssh/terminalox_k.pub",
+                "created_at": "2026-01-01T00:00:00Z"
+            }]
+        }))
+        .unwrap();
+        store.rebase_key_paths(Path::new("/new/ssh"));
+        let expected = |n: &str| Path::new("/new/ssh").join(n).to_string_lossy().to_string();
+        assert_eq!(store.keys[0].private_path, expected("terminalox_k"));
+        assert_eq!(store.keys[0].public_path, expected("terminalox_k.pub"));
     }
 }
