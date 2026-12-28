@@ -11,6 +11,8 @@ class AppStore {
   selectedKeyId = $state<Uuid | null>(null);
   activeSessionId = $state<Uuid | null>(null);
   view = $state<View>("servers");
+  /** Narrow screens show either the server list or the terminal. */
+  terminalOpen = $state(false);
 
   get selectedServer(): Server | null {
     return this.servers.find((s) => s.id === this.selectedServerId) ?? null;
@@ -76,6 +78,7 @@ class AppStore {
     this.servers = this.servers.filter((s) => s.id !== id);
     if (this.selectedServerId === id) {
       this.selectedServerId = null;
+      this.terminalOpen = false;
     }
   }
 

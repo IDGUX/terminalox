@@ -157,6 +157,9 @@ export const api = {
       sudoPassword,
     }),
 
+  /** iOS: drop the temp copy the file dialog made. No-op on desktop. */
+  discardPickedFile: (sourcePath: string) =>
+    invoke<void>("discard_picked_file", { sourcePath }),
   syncSshConfig: () => invoke<string>("sync_ssh_config"),
   previewSshConfigImport: () => invoke<ImportCandidate[]>("preview_ssh_config_import"),
   importSshConfigHosts: (aliases: string[]) =>

@@ -14,6 +14,7 @@ use serde::Serialize;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::error::{AppError, AppResult};
+use crate::keygen;
 
 /// How long establishing TCP + SSH handshake to one hop may take.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
@@ -115,7 +116,11 @@ enum HostKeyStatus {
 /// same algorithm with a different key → changed. Shares ~/.ssh/known_hosts with
 /// the `ssh` CLI, so hosts already known there need no prompt (and vice versa).
 fn host_key_status(host: &str, port: u16, key: &PublicKey) -> HostKeyStatus {
-    let recorded = known_hosts::known_host_keys(host, port).unwrap_or_else(|e| {
+    let recorded = match keygen::app_ssh_dir() {
+        Some(dir) => known_hosts::known_host_keys_path(host, port, dir.join("known_hosts")),
+        None => known_hosts::known_host_keys(host, port),
+    }
+    .unwrap_or_else(|e| {
         tracing::warn!("reading known_hosts for {host}:{port} failed: {e}");
         vec![]
     });
@@ -332,7 +337,12 @@ pub fn trust_host_key(host: &str, port: u16, key_openssh: &str) -> AppResult<()>
     let key = PublicKey::from_openssh(key_openssh)
         .map_err(|e| AppError::Other(format!("invalid host key: {e}")))?;
     // Append only: an outdated entry may stay, but a matching entry wins (as in OpenSSH).
-    known_hosts::learn_known_hosts(host, port, &key)?;
+    match keygen::app_ssh_dir() {
+        Some(dir) => {
+            known_hosts::learn_known_hosts_path(host, port, &key, dir.join("known_hosts"))?
+        }
+        None => known_hosts::learn_known_hosts(host, port, &key)?,
+    }
     Ok(())
 }
 

@@ -13,6 +13,9 @@
 </script>
 
 <nav class="tabs">
+  {#if app.view === "servers" && app.terminalOpen}
+    <button class="tab back" aria-label={t("tabs.back")} onclick={() => (app.terminalOpen = false)}>‹</button>
+  {/if}
   {#each tabs as t (t.id)}
     <button
       class="tab"
@@ -60,6 +63,11 @@
     align-items: center;
     gap: 6px;
     height: 28px;
+  }
+  .back { display: none; font-size: 22px; padding: 0 12px; }
+  @media (max-width: 700px) {
+    .back { display: flex; }
+    .brand { display: none; }
   }
   .tab:hover { background: #1a1d24; color: #d1d5db; }
   .tab.active { background: #1f232b; color: #e5e7eb; }

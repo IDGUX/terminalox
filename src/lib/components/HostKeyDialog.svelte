@@ -1,5 +1,6 @@
 <script lang="ts">
   import { hostKeyPrompt } from "$lib/stores/hostkey.svelte";
+  import { isIOS } from "$lib/platform";
   import { t } from "$lib/i18n/index.svelte";
 
   const cur = $derived(hostKeyPrompt.current);
@@ -39,7 +40,7 @@
       <p class="hint">
         {t("hostkey.compareHint")}<br />
         <code>ssh-keygen -lf /etc/ssh/{keyFile}</code><br />
-        {t("hostkey.knownHostsHint")}
+        {t(isIOS ? "hostkey.knownHostsHintIos" : "hostkey.knownHostsHint")}
       </p>
 
       {#if hostKeyPrompt.error}<p class="error">{hostKeyPrompt.error}</p>{/if}

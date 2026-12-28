@@ -16,6 +16,7 @@
   import RotateKeyDialog from "$lib/components/RotateKeyDialog.svelte";
   import ConfigImportDialog from "$lib/components/ConfigImportDialog.svelte";
   import { app } from "$lib/stores/app.svelte";
+  import { isIOS } from "$lib/platform";
   import { errorText, i18n, t } from "$lib/i18n/index.svelte";
   import type { HardenReadiness, Server, Uuid } from "$lib/types";
 
@@ -34,6 +35,20 @@
 
   $effect(() => {
     document.documentElement.lang = i18n.locale;
+  });
+
+  // iOS lays the on-screen keyboard over the page instead of resizing it.
+  let visibleHeight = $state<number | null>(null);
+  $effect(() => {
+    const vv = window.visualViewport;
+    if (!isIOS || !vv) return;
+    const update = () => {
+      visibleHeight = vv.height;
+      window.scrollTo(0, 0);
+    };
+    update();
+    vv.addEventListener("resize", update);
+    return () => vv.removeEventListener("resize", update);
   });
 
   onMount(async () => {
@@ -63,10 +78,10 @@
   });
 </script>
 
-<div class="app">
+<div class="app" style:height={visibleHeight ? `${visibleHeight}px` : undefined}>
   <TabBar />
 
-  <div class="body">
+  <div class="body" class:terminal-open={app.view === "servers" && app.terminalOpen}>
     {#if loadError}
       <div class="splash error">{t("page.loadError", { error: loadError })}</div>
     {:else if app.view === "servers"}
@@ -153,6 +168,15 @@
     flex-direction: column;
     height: 100vh;
     width: 100vw;
+    box-sizing: border-box;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+      env(safe-area-inset-left);
+  }
+  @media (max-width: 700px) {
+    .body > .main { display: none; }
+    .body.terminal-open > .main { display: flex; }
+    .body.terminal-open > :global(.sidebar) { display: none; }
+    :global(.overlay .dialog) { max-width: calc(100vw - 24px); box-sizing: border-box; }
   }
   .body {
     flex: 1;

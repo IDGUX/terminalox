@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isIOS } from "$lib/platform";
   import { app } from "$lib/stores/app.svelte";
   import { toast } from "$lib/stores/toast.svelte";
   import type { AuthMode, Server, Uuid } from "$lib/types";
@@ -131,10 +132,12 @@
         <input type="radio" name="auth" value="key" bind:group={authMode} />
         <span>{t("server.authKey")}</span>
       </label>
+      {#if !isIOS}
       <label class="radio" title={t("server.authAgentTitle")}>
         <input type="radio" name="auth" value="agent" bind:group={authMode} />
         <span>ssh-agent</span>
       </label>
+      {/if}
     </fieldset>
 
     {#if authMode === "password"}

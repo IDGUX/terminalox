@@ -1,0 +1,7 @@
+{
+  "identifier": "ios",
+  "description": "Reading the clipboard for the Paste key above the on-screen keyboard. Desktop pastes natively and does not need this.",
+  "platforms": ["iOS"],
+  "windows": ["main"],
+  "permissions": ["clipboard-manager:allow-read-text"]
+}
